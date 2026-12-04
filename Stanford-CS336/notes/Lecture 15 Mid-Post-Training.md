@@ -272,10 +272,10 @@ Hosking 等人做了项很棒的研究，比较"真正在乎把活干好的专�
 - **预训练与 SFT**都是在做序列的**生成式建模**：手头一堆序列，目标是预测下一个词，本质上只是**拟合一个分布**；
 - **RLHF**则不再只是拟合分布，而是**最大化奖励**。这里仍然有一个"分布"（策略），但它的目标是最大化下游奖励。**关键区别在于：对于每一个输入，策略可以把分布坍缩为一个单点**——即模型只给一个确定的答案，只要能拿到好的奖励就行。
 
-目标形式是：寻找策略 $\hat p(y\mid x)$，使得在 prompt 分布 $\mathcal D$ 上、由该策略采样出的期望奖励最大：
+目标形式是：寻找策略 $`\hat p(y\mid x)`$，使得在 prompt 分布 $`\mathcal D`$ 上、由该策略采样出的期望奖励最大：
 
-```text
-max_p  E_{p}[ R(y, x) ]
+```math
+\max_{p}\;\mathbb{E}_{p}\!\left[R(y,x)\right]
 ```
 
 这与 InstructGPT 论文里的目标几乎一模一样（Stiennon 等 2020 的摘要工作同理），只是加上了 KL 约束。([【跳转到 58:12】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=15&t=3492))
@@ -284,11 +284,11 @@ max_p  E_{p}[ R(y, x) ]
 
 完整的目标是"最大化奖励，同时别离参考模型太远"：
 
-```text
-max_θ  E_{x~D, y~π_θ}[ R_ψ(x, y) ]  −  β · KL[ π_θ(y|x) ‖ π_ref(y|x) ]
+```math
+\max_{\theta}\;\mathbb{E}_{x\sim\mathcal{D},\,y\sim\pi_{\theta}}\!\left[R_{\psi}(x,y)\right]-\beta\,D_{\mathrm{KL}}\!\left(\pi_{\theta}(y\mid x)\,\|\,\pi_{\mathrm{ref}}(y\mid x)\right)
 ```
 
-其中 **R_ψ 是用成对样本训练出的奖励模型（一个二分类器）**，**π_ref 是参考策略（通常就是 SFT 后的模型）**。KL 项的作用是**尽量贴近参考策略**，因为你不希望策略跑太远、以至于把模型搞退化成乱说话。([【跳转到 58:37】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=15&t=3517))
+其中 **$`R_{\psi}`$ 是用成对样本训练出的奖励模型（一个二分类器）**，**$`\pi_{\mathrm{ref}}`$ 是参考策略（通常就是 SFT 后的模型）**。KL 项的作用是**尽量贴近参考策略**，因为你不希望策略跑太远、以至于把模型搞退化成乱说话。([【跳转到 58:37】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=15&t=3517))
 
 > **名词解释**：**KL 散度（KL divergence）**衡量两个概率分布有多不同。KL 越大，说明新策略和原来的参考模型差别越大。它在这里相当于一根"橡皮筋"，把模型拴在原来的语言能力附近。
 
@@ -300,22 +300,27 @@ max_θ  E_{x~D, y~π_θ}[ R_ψ(x, y) ]  −  β · KL[ π_θ(y|x) ‖ π_ref(y|x
 
 1. **策略梯度（Policy Gradient）**：机器学习里都是梯度下降，我们想最大化从策略采样的奖励，用"策略梯度技巧"可以证明，梯度等于"对数概率的梯度"再乘以奖励的期望：
 
-   ```text
-   ∇_θ E_{p_θ}[R] = E_{p_θ}[ R · ∇_θ log p_θ ]
+   ```math
+   \nabla_{\theta}\mathbb{E}_{p_{\theta}}[R]=\mathbb{E}_{p_{\theta}}\!\left[R\,\nabla_{\theta}\log p_{\theta}\right]
    ```
 
    这看起来其实和 SFT 差不多，**只是给样本加了权重**（奖励高的样本权重大）。问题是：**每次想做一步优化，都得重新采样**，而采样（也就是推理）成本非常高——训练是算术密集型、效率很高，推理却很复杂、很难搞。
 2. **离策略（off-policy）与 TRPO**：于是我们想"**只 rollout 一次，把这次结果重复用好几次**"，这叫离策略。但多走几步又不能走太远，否则对局部奖励的估计会爆掉。**TRPO** 的思路是：用策略梯度，但在做**重要性加权校正**时，约束新策略与旧策略的距离别偏离太远：
 
-   ```text
-   maximize_θ  E[ (π_θ/π_old) · A ]
-   subject to  E[ KL(π_old ‖ π_θ) ] ≤ δ
+   ```math
+   \begin{aligned}
+   \underset{\theta}{\mathrm{maximize}}\quad &\mathbb{E}\!\left[\frac{\pi_{\theta}}{\pi_{\mathrm{old}}}\,A\right]\\
+   \text{subject to}\quad &\mathbb{E}\!\left[D_{\mathrm{KL}}\!\left(\pi_{\mathrm{old}}\,\|\,\pi_{\theta}\right)\right]\leq\delta
+   \end{aligned}
    ```
 
 3. **PPO**：TRPO 的想法不错，但这种距离约束本身很难处理。**PPO** 干脆用一个**启发式的裁剪（clip）机制**来近似它——不让强化学习算法跑到离原始策略太远的地方：
 
-   ```text
-   L = E[ min( ρ·A , clip(ρ, 1−ε, 1+ε)·A ) ]，其中 ρ = π_θ/π_old
+   ```math
+   \begin{aligned}
+   L&=\mathbb{E}\!\left[\min\!\left(\rho A,\mathrm{clip}(\rho,1-\epsilon,1+\epsilon)A\right)\right],\\
+   \rho&=\frac{\pi_{\theta}}{\pi_{\mathrm{old}}}.
+   \end{aligned}
    ```
 
 细节留到下次课（作业里也会用到），但这条"策略梯度 → 离策略 → TRPO → PPO"的主线要能看懂。PPO 的公式看着就挺复杂，因此多年来很多人都在问：**能不能不用 PPO？**([【跳转到 59:52】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=15&t=3592)、[【跳转到 60:17】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=15&t=3617))
@@ -344,28 +349,28 @@ DPO 背后的直觉非常朴素：**深度学习里的一切说白了就是朝�
 
 1. **出发点**：RLHF 的目标
 
-   ```text
-   max_π  E[ r_φ(x, y) ] − β·KL[ π(y|x) ‖ π_ref(y|x) ]
+   ```math
+   \max_{\pi}\;\mathbb{E}\!\left[r_{\phi}(x,y)\right]-\beta\,D_{\mathrm{KL}}\!\left(\pi(y\mid x)\,\|\,\pi_{\mathrm{ref}}(y\mid x)\right)
    ```
 
 2. **唯一的强假设**：把 π 看作**所有可能策略的集合**（一个非参数化的东西，可以近似任何函数）。既然 π 可以是任意分布，我们就可以直接求出上面问题的**闭式解**：
 
-   ```text
-   π*(y|x) = (1/Z(x)) · π_ref(y|x) · exp( (1/β) · r(x, y) )
+   ```math
+   \pi^{*}(y\mid x)=\frac{1}{Z(x)}\,\pi_{\mathrm{ref}}(y\mid x)\,\exp\!\left(\frac{r(x,y)}{\beta}\right)
    ```
 
    换句话说，**每个回复都会根据奖励的好坏被指数级地上调或下调**：奖励特别差就指数级降权，奖励特别好就指数级提权。这很合理。
 
 3. **反推隐含奖励**：既然知道了最优解 π*，就能反过来解出那个能诱导这种行为的奖励：
 
-   ```text
-   r(x, y) = β · log( π*(y|x) / π_ref(y|x) ) + β · log Z(x)
+   ```math
+   r(x,y)=\beta\log\!\left(\frac{\pi^{*}(y\mid x)}{\pi_{\mathrm{ref}}(y\mid x)}\right)+\beta\log Z(x)
    ```
 
 4. **代回原目标**：把这个"隐含奖励"带回 RLHF 目标，就得到 **DPO 目标函数**（其中 y_w 是赢家、y_l 是输家）：
 
-   ```text
-   L_DPO = − E[ log σ( β·log(π(y_w)/π_ref(y_w)) − β·log(π(y_l)/π_ref(y_l)) ) ]
+   ```math
+   \mathcal{L}_{\mathrm{DPO}}=-\mathbb{E}\!\left[\log\sigma\!\left(\beta\log\frac{\pi(y_w)}{\pi_{\mathrm{ref}}(y_w)}-\beta\log\frac{\pi(y_l)}{\pi_{\mathrm{ref}}(y_l)}\right)\right]
    ```
 
 ### 7.3 DPO 的直觉与变体
