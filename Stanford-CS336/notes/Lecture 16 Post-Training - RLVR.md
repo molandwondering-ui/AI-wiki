@@ -111,7 +111,7 @@ GRPO 的思路很朴素："PPO 挺好，但我们只想改几个地方。"改的
 看 DeepSeek 论文里 GRPO 最初的定义（这是被优化的目标）：它和 PPO 类似，包含标准的 PPO 更新项、min 裁剪的优势项，以及一个 **KL 项**（让模型别偏离参考模型太远）。**关键的不同在于优势 $A_i$ 的定义——它被算成一组输出 $\{o_1,\dots,o_G\}$ 的 Z 分数**：([【跳转到 10:12】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=16&t=612)、[【跳转到 10:37】](https://www.bilibili.com/video/BV11LEA6eEuj/?p=16&t=637))
 
 $$
-A_i = \frac{r_i - \operatorname{mean}(r_1, \ldots, r_G)}{\operatorname{std}(r_1, \ldots, r_G)}
+A_i = \frac{r_i - \mathrm{mean}(r_1, \ldots, r_G)}{\mathrm{std}(r_1, \ldots, r_G)}
 $$
 
 也就是说：对同一个问题采样 G 个输出，第 i 个输出的优势 = (它的奖励 − 组内平均奖励) ÷ 组内奖励标准差。**每组得到一个 Z 分数。**
